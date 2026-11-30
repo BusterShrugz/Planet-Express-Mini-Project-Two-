@@ -1,0 +1,2 @@
+{% extends 'base.html' %}{% block title %}Request unsuccessful{% endblock %}
+{% block content %}<section class="panel narrow"><p class="eyebrow">REQUEST STATUS {{ code }}</p><h1>Request unsuccessful</h1><p role="alert">{{ message }}</p><p><a class="button" href="{{ url_for('home') }}">Return home</a></p>{% if not g.user %}<a href="{{ url_for('login') }}">Sign in</a>{% endif %}</section>{% endblock %}

@@ -1,0 +1,7 @@
+{% extends 'base.html' %}{% block title %}Transfer funds{% endblock %}
+{% block content %}<section class="panel narrow"><p class="eyebrow">INTERNAL TRANSFER</p><h1>Transfer funds</h1><p>Move fictional funds between your own accounts. Frozen accounts cannot send or receive funds.</p>
+<form class="stack" method="post" action="{{ url_for('transfer_page') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<label for="source_id">From account</label><select id="source_id" name="source_id" required><option value="">Choose account</option>{% for a in accounts %}<option value="{{ a.id }}" {% if a.frozen %}disabled{% endif %}>{{ a.name }} · {{ a.balance_cents | money }}{% if a.frozen %} (frozen){% endif %}</option>{% endfor %}</select>
+<label for="destination_id">To account</label><select id="destination_id" name="destination_id" required><option value="">Choose account</option>{% for a in accounts %}<option value="{{ a.id }}" {% if a.frozen %}disabled{% endif %}>{{ a.name }}{% if a.frozen %} (frozen){% endif %}</option>{% endfor %}</select>
+<label for="amount">Amount (USD)</label><input id="amount" name="amount" inputmode="decimal" placeholder="100.00" maxlength="10" required>
+<button type="submit">Submit transfer</button></form></section>{% endblock %}

@@ -1,0 +1,6 @@
+{% extends 'base.html' %}{% block title %}Welcome{% endblock %}
+{% block content %}
+<section class="hero"><p class="eyebrow">SECURE SESSION MANAGEMENT DEMO</p><h1>Your demo banking portal.</h1><p>View your simulated account balances, review transaction history, and transfer fictional funds between your own accounts.</p>
+{% if g.user %}<a class="button" href="{{ url_for('admin_dashboard' if g.user.role == 'admin' else 'dashboard') }}">Open dashboard</a>{% else %}<a class="button" href="{{ url_for('login') }}">Sign in to your account</a>{% endif %}</section>
+<div class="grid"><section class="panel"><h2>Private accounts</h2><p>Account information is available only to the authorized owner.</p></section><section class="panel"><h2>Account controls</h2><p>Administrators can freeze accounts and revoke user sessions.</p></section></div>
+{% endblock %}

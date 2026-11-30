@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Demo Bank{% endblock %} | Demo Bank</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar"><div class="navwrap">
+  <a class="brand" href="{{ url_for('home') }}">DEMO<span> BANK</span></a>
+  <nav aria-label="Main navigation">
+  {% if g.user %}
+    {% if g.user.role == 'admin' %}<a href="{{ url_for('admin_dashboard') }}">Administration</a><a href="{{ url_for('audit_page') }}">Audit log</a>
+    {% else %}<a href="{{ url_for('dashboard') }}">Accounts</a><a href="{{ url_for('transfer_page') }}">Transfer</a>{% endif %}
+    <span class="username">{{ g.user.username }}</span>
+    <form method="post" action="{{ url_for('logout') }}" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="secondary" type="submit">Sign out</button></form>
+  {% else %}<a href="{{ url_for('login') }}">Sign in</a>{% endif %}
+  </nav>
+</div></header>
+<main class="container">{% block content %}{% endblock %}</main>
+<footer class="container">CS456 security demonstration · Fictional balances only · Not a real financial service</footer>
+</body></html>

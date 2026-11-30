@@ -1,0 +1,4 @@
+{% extends 'base.html' %}{% block title %}Accounts{% endblock %}
+{% block content %}<div class="pagehead"><div><p class="eyebrow">PERSONAL BANKING</p><h1>Your accounts</h1><p>Welcome, {{ g.user.username }}.</p></div><a class="button" href="{{ url_for('transfer_page') }}">Transfer funds</a></div>
+<div class="grid">{% for a in accounts %}<article class="panel"><div class="spread"><h2>{{ a.name }}</h2><span class="status {{ 'frozen' if a.frozen else '' }}">{{ 'Frozen' if a.frozen else 'Active' }}</span></div><p class="muted">Account #{{ a.id }}</p><p class="balance">{{ a.balance_cents | money }}</p><a href="{{ url_for('account_detail', account_id=a.id) }}">View account and history →</a></article>{% else %}<p>No accounts available.</p>{% endfor %}</div>
+{% endblock %}
