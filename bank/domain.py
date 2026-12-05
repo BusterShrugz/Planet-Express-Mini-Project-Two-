@@ -22,17 +22,24 @@ def parse_amount(value):
     return cents
 
 
+def authorize_accounts(db, account_ids, user_id):
+    """Check ownership without selecting balances or transaction data."""
+    for account_id in account_ids:
+        if db.execute('SELECT id FROM accounts WHERE id=? AND owner_id=?',
+                      (account_id, user_id)).fetchone() is None:
+            raise BankError('Account not found.', 404)
+
+
 def account_for_user(db, account_id, user_id):
-    account = db.execute('SELECT * FROM accounts WHERE id=? AND owner_id=?',
-                         (account_id, user_id)).fetchone()
-    if account is None:
-        raise BankError('Account not found.', 404)
-    return account
+    authorize_accounts(db, (account_id,), user_id)
+    return db.execute('SELECT * FROM accounts WHERE id=? AND owner_id=?',
+                      (account_id, user_id)).fetchone()
 
 
 def transfer(db, user_id, source_id, destination_id, cents, now):
     if not db.in_transaction:
         raise RuntimeError('Transfers require a database transaction.')
+    authorize_accounts(db, (source_id, destination_id), user_id)
     if source_id == destination_id:
         raise BankError('Choose two different accounts.')
     if type(cents) is not int or not 1 <= cents <= MAX_TRANSFER:

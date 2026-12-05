@@ -1,5 +1,7 @@
 # Quality Attribute Scenarios
 
+Request rejection follows the ordered checks in [SecurityRequirements.md](SecurityRequirements.md): transport, CSRF, authentication/role, ownership, then business validation. HTTP status measures below apply after earlier checks pass; unsafe requests with invalid sessions or CSRF tokens return `403` before authentication. Zero unauthorized state changes means no changes to banking data; audit and session housekeeping are permitted.
+
 ## QAS-1: Authentication & Credential Protection
 
 | QAS Component | Description |
@@ -21,7 +23,7 @@
 | **Stimulus** | Logs in while holding a pre-login session cookie, leaves a session idle or open past its lifetime, logs out, or has their account disabled or sessions revoked by an administrator, and then replays the prior session cookie on a protected route. |
 | **Environment** | Normal operation. |
 | **Artifact** | Session management module and server-side session store. |
-| **Response** | New sessions receive a 256-bit (32-byte) cryptographically random identifier stored server-side as a SHA-256 hash. Successful authentication invalidates any preceding session and issues a fresh identifier. Every dynamic request validates session existence, idle timeout, absolute lifetime, and current user active status. Logout and administrative revocation delete the session server-side and clear the client cookie. |
+| **Response** | New sessions receive a 256-bit (32-byte) cryptographically random identifier stored server-side as a SHA-256 hash. Successful authentication invalidates any preceding session and issues a fresh identifier. Every HTTPS request reaching the application validates session existence, idle timeout, absolute lifetime, and current user active status. Logout deletes the session server-side and clears the client cookie. Administrative revocation deletes sessions immediately; each affected browser cookie is cleared when it next presents the revoked token. |
 | **Response Measure** | 100% of session identifiers contain 256 bits of cryptographic randomness. 100% of replayed pre-login, post-logout, revoked, idle-expired (>= 900 s), or absolute-expired (>= 8 h) tokens are rejected with HTTP `401` on protected endpoints. |
 
 ---
@@ -48,4 +50,4 @@
 | **Environment** | Normal operation. |
 | **Artifact** | Request preprocessing pipeline and CSRF validation guard. |
 | **Response** | Non-HTTPS requests are rejected immediately. Before any route or role handler executes, unsafe HTTP requests are checked for a valid, session-bound CSRF token using constant-time comparison. Invalid or missing tokens are rejected and audited. |
-| **Response Measure** | 100% of non-HTTPS requests are rejected with HTTP `400`. 100% of unsafe requests without a valid session-bound CSRF token are rejected with HTTP `403` with zero state changes executed. |
+| **Response Measure** | 100% of non-HTTPS requests are rejected with HTTP `400`. 100% of unsafe requests without a valid session-bound CSRF token are rejected with HTTP `403` with zero banking state changes executed. |

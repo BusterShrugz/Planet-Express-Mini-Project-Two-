@@ -41,9 +41,10 @@ CREATE TABLE IF NOT EXISTS audit_events (
     details TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS login_limits (
-    bucket TEXT PRIMARY KEY,
-    failures INTEGER NOT NULL,
-    window_start INTEGER NOT NULL
+CREATE TABLE IF NOT EXISTS login_failures (
+    id INTEGER PRIMARY KEY,
+    bucket TEXT NOT NULL,
+    failed_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS login_failures_bucket_time ON login_failures(bucket, failed_at);
 CREATE TABLE IF NOT EXISTS app_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);

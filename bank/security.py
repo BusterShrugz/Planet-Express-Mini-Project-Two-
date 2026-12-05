@@ -6,6 +6,7 @@ import secrets
 import time
 from functools import wraps
 from flask import abort, current_app, g, request
+from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 from argon2.exceptions import VerificationError, InvalidHashError
 from .db import PASSWORDS
 
@@ -59,7 +60,6 @@ def load_session():
             return
         g.user = user
     g.session = row
-    g.db.execute('UPDATE sessions SET last_activity=? WHERE token_hash=?', (stamp, row['token_hash']))
 
 
 def new_session(user_id=None):
@@ -98,7 +98,11 @@ def apply_cookie(response):
 
 def check_csrf():
     if request.method not in ('GET', 'HEAD', 'OPTIONS'):
-        provided = request.form.get('csrf_token', '')
+        try:
+            tokens = request.form.getlist('csrf_token')
+        except (BadRequest, RequestEntityTooLarge):
+            tokens = []
+        provided = tokens[0] if len(tokens) == 1 else ''
         if (g.session is None or not TOKEN_PATTERN.fullmatch(provided)
                 or not hmac.compare_digest(provided, g.session['csrf_token'])):
             audit('csrf_rejected')
@@ -127,7 +131,9 @@ def require_role(role=None):
 def verify_credentials(username, password):
     user = g.db.execute('SELECT * FROM users WHERE username=?', (username,)).fetchone()
     try:
-        valid = PASSWORDS.verify(user['password_hash'] if user else DUMMY_HASH, password)
+        stored = user['password_hash'] if user else DUMMY_HASH
+        # Only the explicitly required Argon2id variant is accepted.
+        valid = PASSWORDS.verify(stored, password) if stored.startswith('$argon2id$') else False
     except (VerificationError, InvalidHashError):
         valid = False
     if not valid or user is None or not user['active']:
@@ -145,11 +151,12 @@ def login_bucket():
 def login_limited(bucket):
     stamp = now()
     window = current_app.config['LOGIN_WINDOW_SECONDS']
-    g.db.execute('DELETE FROM login_limits WHERE window_start<=?', (stamp-window,))
-    row = g.db.execute('SELECT failures FROM login_limits WHERE bucket=?', (bucket,)).fetchone()
-    return row is not None and row['failures'] >= current_app.config['LOGIN_MAX_FAILURES']
+    # Keep individual failures: a fixed first-failure window drops recent failures.
+    g.db.execute('DELETE FROM login_failures WHERE failed_at<=?', (stamp-window,))
+    count = g.db.execute('SELECT COUNT(*) FROM login_failures WHERE bucket=? AND failed_at>?',
+                         (bucket, stamp-window)).fetchone()[0]
+    return count >= current_app.config['LOGIN_MAX_FAILURES']
 
 
 def record_login_failure(bucket):
-    g.db.execute('INSERT INTO login_limits VALUES(?,1,?) ON CONFLICT(bucket) DO UPDATE SET failures=failures+1',
-                 (bucket, now()))
+    g.db.execute('INSERT INTO login_failures(bucket,failed_at) VALUES(?,?)', (bucket, now()))

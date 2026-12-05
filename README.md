@@ -50,7 +50,7 @@ py -3.12 -m venv .venv
 .venv\Scripts\python.exe run.py
 ```
 
-Open the same HTTPS URL. This path uses Flask's local development server with debugging and reloading disabled; Docker uses Gunicorn. The local database and TLS files are created under `data/`. To reset local state, stop the process, delete that directory, and restart. The dependency constraints target Flask 3.1, Argon2, cryptography and Gunicorn (non-Windows); they are not a fully pinned transitive lockfile.
+Open the same HTTPS URL. This path uses the threaded local demonstration server in `bank/server.py`; Docker continues to use Gunicorn. Native startup accepts HTTPS and returns an explicit HTTP 400 for plaintext sent to the same port. The local database and TLS files are created under `data/`. To reset local state, stop the process, delete that directory, and restart. The dependency constraints target Flask 3.1, Argon2, cryptography and Gunicorn (non-Windows); they are not a fully pinned transitive lockfile.
 
 ## Features and permission model
 
@@ -72,8 +72,8 @@ The administrator is deliberately not permitted to transfer users' funds. Transf
 ## Source structure
 
 ```text
-secure-bank/
-├── src/
+Planet-Express-Mini-Project-Two-/
+├── bank/
 │   ├── __init__.py
 │   ├── app.py            # Flask factory, middleware and HTTP routes
 │   ├── db.py             # SQLite connections, setup and demo account seeding
@@ -81,6 +81,7 @@ secure-bank/
 │   ├── security.py       # Sessions, CSRF, role guards, Argon2 authentication and audit
 │   ├── domain.py         # Ownership and atomic money-transfer rules
 │   ├── tls.py            # Local TLS certificate generator
+│   ├── server.py         # Native HTTPS server and plaintext HTTP 400 rejection
 │   ├── templates/       # Jinja HTML pages
 │   └── static/style.css # Responsive UI
 ├── tests/
@@ -122,18 +123,36 @@ SQLite serializes writers in this design, including activity timestamp updates. 
 
 Unauthorized GET requests receive 401, role violations receive 403, and ownership violations receive 404 to avoid confirming whether a private account exists. Unsafe requests with missing or invalid CSRF tokens receive 403 before role checks. Successful POSTs redirect with 303. Business-rule conflicts (e.g. insufficient funds) return 409.
 
-## Security design / candidate specification requirements
+## Security requirements and verification
 
-| ID | Requirement | Enforcement | Verification |
-|---|---|---|---|
-| SR-01 | All stored demo user passwords shall use Argon2id hashes. | `db.py`, `security.py` | Inspect seeded password hashes and verify credentials. |
-| SR-02 | Every new session identifier shall contain 32 bytes of cryptographically secure randomness. | `security.new_session()` | Inspect `secrets.token_urlsafe(32)` and cookie format; test session creation. |
-| SR-03 | Successful login shall generate a new session identifier and invalidate the preceding login-flow identifier. | `security.new_session()` | Check rotation and old-token rejection. |
-| SR-04 | Every request to a protected resource using a session identifier invalidated by logout shall be rejected. | `security.destroy_session()`, `load_session()` | Replay invalidated token in local integration tests. |
-| SR-05 | Sessions shall be rejected after 900 seconds of inactivity. | `security.load_session()` | Expire stored activity timestamp in a controlled test. |
-| SR-06 | Standard users shall not read or transfer funds from/to accounts owned by another user. | `domain.account_for_user()`, `domain.transfer()`, `app.dashboard()` | Test both transfer endpoints and account views. |
-| SR-07 | Administrator-only routes shall reject all non-administrator sessions. | `security.require_role('admin')` | Test admin reads and state-changing routes as a normal user. |
-| SR-08 | Unsafe browser requests shall be rejected without a valid session-linked CSRF token. | `security.check_csrf()` | Test missing, malformed and incorrect tokens. |
+The authoritative requirements and session rejection table are in
+[docs/SecurityRequirements.md](docs/SecurityRequirements.md), derived from
+[docs/QualityAttributeScenarios.md](docs/QualityAttributeScenarios.md).
+
+| ID | Requirement | Enforcement |
+|---|---|---|
+| SR-1 | Store credentials as Argon2id hashes. | Explicit `Type.ID` in `bank/db.py`; verification in `bank/security.py`. |
+| SR-2 | Reject login submissions after 5 failed attempts in the preceding 300 seconds. | Individual failure timestamps; a rolling window; check before verification. |
+| SR-3 | Reject invalid, expired, rotated, logged-out or revoked sessions. | `load_session()`, session rotation/deletion and live active-user checks. |
+| SR-4 | Require authentication on protected routes. | `require_role()`. |
+| SR-5 | Deny non-admin access to administrator routes. | `require_role('admin')`. |
+| SR-6 | Deny foreign account views and transfers before financial-data reads. | Ownership-only queries for both accounts before balances/history or business rules. |
+| SR-7 | Reject unsafe methods without a valid session-bound CSRF token. | Global `check_csrf()`, including static/unknown paths; constant-time comparison. |
+| SR-8 | Reject plaintext HTTP before handlers. | Native server rejects plaintext on port 8443; Flask also rejects insecure WSGI requests. |
+
+### Rejection order
+
+The original unconditional status requirements overlap. The specification now
+makes their priority explicit: transport (`400`), CSRF (`403`), authentication
+(`401`), role (`403`), ownership (`404`), then business validation. Therefore a
+revoked session on `GET /dashboard` returns `401`; on `POST /logout` it returns
+`403` because the CSRF token no longer has a valid session. These clarifications
+must also appear in the final submitted specification.
+
+Unsafe requests require exactly one `csrf_token` form field. Foreign-account
+transfers return `404` even if both account IDs are identical or the amount is
+malformed. These checks may write audit records or clean up invalid sessions,
+but cannot change banking data or read unauthorized balances/history.
 
 Additional implemented defenses:
 
@@ -141,12 +160,29 @@ Additional implemented defenses:
 - Session identifiers stored as SHA-256 hashes in SQLite, not plaintext. Tokens are 256-bit random values, not passwords; fast hashing is appropriate for this high-entropy lookup key.
 - Absolute session lifetime of eight hours, idle timeout of 15 minutes, expired-session cleanup on new session creation, server-side logout and administrator revocation.
 - Role and active-account status loaded from the database on every dynamic request, rather than trusting client data or a stale role claim.
-- Argon2id password verification, generic failure messages, and an IP-based limit of five failed attempts per five-minute window (local demo policy; multiple users behind one IP may share the limit).
+- Argon2id password verification, generic failure messages, and an IP-based limit of five failed attempts in the preceding 300 seconds (local demo policy; multiple users behind one IP may share the limit).
 - SQL parameters, Jinja autoescaping, restrictive Content Security Policy, no-store caching, clickjacking protection, content-type sniffing protection and no-referrer policy.
 - Audit logging of login, logout, authorization denials, transfers, freeze/disable/enable and revocation events, without logging passwords or raw session tokens.
 - Non-root Docker process and loopback-only published port.
 
 ## Testing
+
+Run the security smoke suite using your existing runtime dependencies; pytest
+is not required for this command. Tests use temporary databases and certificates.
+
+Linux/macOS:
+
+```sh
+.venv/bin/python -m unittest discover -s tests -p test_security_smoke.py -v
+```
+
+Windows PowerShell:
+
+```powershell
+.venv\Scripts\python.exe -m unittest discover -s tests -p test_security_smoke.py -v
+```
+
+For the additional pytest suite:
 
 Use a local virtual environment (the production Docker image intentionally excludes test dependencies). Tests use isolated temporary SQLite databases, not the running demo database.
 

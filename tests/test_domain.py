@@ -122,3 +122,32 @@ def test_local_tls(tmp_path):
     parsed=x509.load_pem_x509_certificate(Path(cert).read_bytes())
     assert 'localhost' in parsed.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)
     assert Path(key).exists()
+
+
+def test_every_seeded_password_uses_argon2id(path):
+    db = connect(path)
+    try:
+        assert all(row['password_hash'].startswith('$argon2id$')
+                   for row in db.execute('SELECT password_hash FROM users'))
+    finally:
+        db.close()
+
+
+def test_legacy_limiter_migration_is_conservative_and_idempotent(path):
+    import time
+    db = connect(path)
+    try:
+        db.execute('CREATE TABLE login_limits(bucket TEXT PRIMARY KEY, failures INTEGER, window_start INTEGER)')
+        db.execute('INSERT INTO login_limits VALUES(?,?,?)', ('live', 5, int(time.time()) - 10))
+        db.execute('INSERT INTO login_limits VALUES(?,?,?)', ('expired', 5, 0))
+    finally:
+        db.close()
+    initialize(path)
+    initialize(path)
+    db = connect(path)
+    try:
+        assert db.execute("SELECT COUNT(*) FROM login_failures WHERE bucket='live'").fetchone()[0] == 5
+        assert db.execute("SELECT COUNT(*) FROM login_failures WHERE bucket='expired'").fetchone()[0] == 0
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='login_limits'").fetchone()
+    finally:
+        db.close()

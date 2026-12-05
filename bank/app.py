@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from flask import Flask, abort, g, redirect, render_template, request, url_for
 from werkzeug.exceptions import HTTPException
 from .db import connect, initialize
-from .domain import BankError, account_for_user, parse_amount, transfer
+from .domain import BankError, account_for_user, authorize_accounts, parse_amount, transfer
 from .security import (apply_cookie, audit, check_csrf, csrf_token, destroy_session,
                        load_session, login_bucket, login_limited, new_session, now,
                        record_login_failure, require_role, verify_credentials)
@@ -32,14 +32,26 @@ def create_app(config=None):
         g.user = None
         if not request.is_secure:
             abort(400, description='HTTPS is required. Use https://localhost:8443.')
-        if request.endpoint == 'static':
-            return
         g.db = connect(app.config['DATABASE'])
         # Deliberately serialize dynamic requests for this small demo: session
         # validation, authorization, changes and audit records share one transaction.
         g.db.execute('BEGIN IMMEDIATE')
         load_session()
         check_csrf()
+        if g.session is not None:
+            g.db.execute('UPDATE sessions SET last_activity=? WHERE token_hash=?',
+                         (now(), g.session['token_hash']))
+        # Guard invalid identifiers only after transport/CSRF/authentication.
+        if request.view_args and any(isinstance(v, int) and not 0 < v <= 2**63-1
+                                     for v in request.view_args.values()):
+            if g.user is None:
+                audit('authentication_required')
+                abort(401)
+            if request.path.startswith('/admin/') and g.user['role'] != 'admin':
+                audit('role_denied', 'required=admin')
+                abort(403)
+            audit('resource_denied')
+            abort(404)
 
     @app.after_request
     def finish_request(response):
@@ -84,6 +96,9 @@ def create_app(config=None):
 
     @app.route('/login', methods=['GET', 'POST'])
     def login():
+        if request.method == 'POST' and login_limited(login_bucket()):
+            audit('login_rate_limited')
+            return render_template('login.html', error='Too many failed attempts. Try again later.'), 429
         if g.user is not None:
             return redirect(url_for('admin_dashboard' if g.user['role']=='admin' else 'dashboard'), code=303)
         if request.method == 'GET':
@@ -93,9 +108,6 @@ def create_app(config=None):
         username = request.form.get('username', '').strip()
         password = request.form.get('password', '')
         bucket = login_bucket()
-        if login_limited(bucket):
-            audit('login_rate_limited')
-            return render_template('login.html', error='Too many failed attempts. Try again later.'), 429
         user = verify_credentials(username, password) if 0 < len(username) <= 80 and 0 < len(password) <= 256 else None
         if user is None:
             record_login_failure(bucket)
@@ -141,6 +153,7 @@ def create_app(config=None):
         destination_id = request.form.get('destination_id', type=int)
         if not source_id or not destination_id or not all(0 < i <= 2**63-1 for i in (source_id,destination_id)):
             raise BankError('Choose valid accounts.')
+        authorize_accounts(g.db, (source_id, destination_id), g.user['id'])
         cents = parse_amount(request.form.get('amount', ''))
         transfer_id = transfer(g.db, g.user['id'], source_id, destination_id, cents, now())
         audit('transfer_completed', f'transfer_id={transfer_id}')
@@ -198,12 +211,5 @@ def create_app(config=None):
         events = g.db.execute('''SELECT e.*,u.username FROM audit_events e LEFT JOIN users u ON u.id=e.actor_id
             ORDER BY e.id DESC LIMIT 200''').fetchall()
         return render_template('audit.html', events=events)
-
-    # Flask's converter permits integers beyond SQLite's signed 64-bit range.
-    # Reject them uniformly before they reach a query or protected handler.
-    @app.url_value_preprocessor
-    def validate_ids(endpoint, values):
-        if values and any(isinstance(v,int) and not 0 < v <= 2**63-1 for v in values.values()):
-            abort(404)
 
     return app
